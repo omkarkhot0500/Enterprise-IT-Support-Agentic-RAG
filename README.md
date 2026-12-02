@@ -1,4 +1,66 @@
-Enterprise IT Support Agentic RAG CopilotAn end-to-end Forward Deployed Engineer (FDE) project that turns a notebook-style Agentic RAG workflow into a deployable internal product using LangGraph, FastAPI, Pinecone, Groq, Tavily, SQLite, HTML, CSS, and JavaScript, enhanced with Autonomous IT Support Ticket Creation.1. Business ProblemCustomerNovaRetail, a fictional 3,000-employee retail company.ProblemThe internal IT team maintains many documents: VPN instructions, password rules, MFA policy, software installation rules, laptop troubleshooting guides, and service-desk runbooks.Employees still create repetitive support tickets because:They do not know where the correct document is.Traditional keyword search returns too many results.A normal chatbot may hallucinate an answer.Internal documents can be incomplete or outdated.Some questions require current vendor information from the public web.At the same time, not every IT issue can be solved through self-service instructions alone. When troubleshooting steps fail and an employee's problem remains unresolved, the copilot must do more than answer IT questions—it must recognize when human intervention is required and escalate the issue by creating an IT support ticket.ExampleAn employee asks:“How do I connect to the company VPN from home?”The answer exists in the private company KB, so the system should not search the public internet.Another employee asks:“What is the latest Microsoft Teams outage guidance?”The internal KB may not contain current outage information. The system should recognize weak private evidence, use an external search, grade that evidence, and answer with an external-source warning.If an employee follows the provided VPN troubleshooting steps and replies that the issue still persists, the copilot should recognize that self-service troubleshooting did not resolve the problem and autonomously create an IT support ticket for human IT intervention.Business GoalBuild a secure IT Support Copilot that:Searches trusted private knowledge first.Checks whether retrieved evidence is good enough.Uses web search only when private knowledge is insufficient.Rewrites weak queries and retries.Generates grounded answers.Shows the decision path for transparency and debugging.Lets authorized staff add new company documents.Identifies unresolved employee issues and autonomously escalates them by creating IT support tickets in SQLite for human intervention.2. Why This Is an FDE ProjectA Forward Deployed Engineer does more than create an LLM notebook. The FDE must turn the customer's problem into a usable product.Customer Problem
+# Enterprise IT Support Agentic RAG Copilot
+
+An end-to-end **Forward Deployed Engineer (FDE) project** that turns a notebook-style Agentic RAG workflow into a deployable internal product using **LangGraph, FastAPI, Pinecone, Groq, Tavily, SQLite, HTML, CSS, and JavaScript**, enhanced with **Autonomous IT Support Ticket Creation**.
+
+---
+
+## 1. Business Problem
+
+### Customer
+
+**NovaRetail**, a fictional 3,000-employee retail company.
+
+### Problem
+
+The internal IT team maintains many documents: VPN instructions, password rules, MFA policy, software installation rules, laptop troubleshooting guides, and service-desk runbooks.
+
+Employees still create repetitive support tickets because:
+
+- They do not know where the correct document is.
+- Traditional keyword search returns too many results.
+- A normal chatbot may hallucinate an answer.
+- Internal documents can be incomplete or outdated.
+- Some questions require current vendor information from the public web.
+
+Additionally, not every IT issue can be resolved through self-service instructions. When troubleshooting steps fail and an employee's problem remains unresolved, the copilot must recognize when human intervention is required and create an IT support ticket.
+
+### Example
+
+An employee asks:
+
+> **"How do I connect to the company VPN from home?"**
+
+The answer exists in the private company KB, so the system should **not search the public internet**.
+
+Another employee asks:
+
+> **"What is the latest Microsoft Teams outage guidance?"**
+
+The internal KB may not contain current outage information. The system should recognize weak private evidence, use an external search, grade that evidence, and answer with an external-source warning.
+
+If an employee follows the provided VPN troubleshooting steps and replies that the issue still persists, the copilot should recognize that self-service troubleshooting did not resolve the problem and autonomously create an IT support ticket for human IT intervention.
+
+### Business Goal
+
+Build a secure IT Support Copilot that:
+
+1. Searches trusted private knowledge first.
+2. Checks whether retrieved evidence is good enough.
+3. Uses web search only when private knowledge is insufficient.
+4. Rewrites weak queries and retries.
+5. Generates grounded answers.
+6. Shows the decision path for transparency and debugging.
+7. Lets authorized staff add new company documents.
+8. Identifies unresolved employee issues and autonomously escalates them by creating IT support tickets in SQLite.
+
+---
+
+## 2. Why This Is an FDE Project
+
+A Forward Deployed Engineer does more than create an LLM notebook. The FDE must turn the customer's problem into a usable product.
+
+```text
+Customer Problem
       ↓
 Discovery & Requirements
       ↓
@@ -17,115 +79,190 @@ Security + Audit + Testing
 Deployment
       ↓
 Observe + Improve
-This repository demonstrates each layer.3. Simple Architecture                   ┌─────────────────────┐
+```
+
+This repository demonstrates each layer.
+
+---
+
+## 3. Simple Architecture
+
+```text
+                   ┌─────────────────────┐
                    │   Employee / User   │
                    └──────────┬──────────┘
                               │
                               ▼
                    ┌─────────────────────┐
+                   │   Existing Web UI   │
                    │ HTML/CSS/JavaScript │
-                   │      Web UI         │
                    │ (Chat + Ticket Card)│
                    └──────────┬──────────┘
-                              │ POST /api/chat
-                              │ /api/tickets
+                              │
+                       POST /api/chat
+                       /api/tickets
+                              │
                               ▼
                    ┌─────────────────────┐
                    │       FastAPI       │
                    └──────────┬──────────┘
                               │
-              ┌───────────────┴───────────────┐
-              │                               │
-              ▼                               ▼
-   ┌─────────────────────┐         ┌──────────────────────┐
-   │     LangGraph       │         │  Ticket Management   │
-   │ Agentic RAG Control │         │       Service        │
-   └──────────┬──────────┘         └──────────┬───────────┘
-              │                               │
-     ┌────────┼────────┬────────────────┐     │
-     │        │        │                │     │
-     ▼        │        ▼                ▼     ▼
-┌──────────┐  │  ┌───────────┐   ┌─────────────────┐
-│Private KB│  │  │Tavily Web │   │ create_ticket   │
-│ Pinecone │  │  │  Search   │   │      Tool       │
-└────┬─────┘  │  └─────┬─────┘   └────────┬────────┘
-     │        │        │                  │
-     └────────┼────────┘                  │
-              ▼                           │
-     ┌────────────────┐                   │
-     │ Groq LLM       │                   │
-     │ Grounded Answer│                   │
-     │ & Tool Routing │                   │
-     └────────────────┘                   │
-                                          ▼
-                              ┌───────────────────────┐
-                              │  Existing SQLite DB   │
-                              │ ┌───────────────────┐ │
-                              │ │ Audit Log Table   │ │
-                              │ ├───────────────────┤ │
-                              │ │ tickets Table     │ │
-                              │ └───────────────────┘ │
-                              └───────────────────────┘
-When human IT support is required, the LangGraph agent invokes the create_ticket tool, which calls the Ticket Management Service to validate and persist the ticket in a separate tickets table inside the existing SQLite database (keeping existing audit logging separate and unchanged).4. Agentic RAG WorkflowThis follows the same core implementation pattern as the reference notebook, extended with LLM-driven autonomous ticket creation when troubleshooting fails.Employee Asks Question / Sends Message
-   ↓
-[1] Route Question
-   ├── Greeting / simple chat ─────────────→ Direct Answer
-   │
-   └── IT support question
-                ↓
-[2] Retrieve from Private Pinecone KB
-                ↓
-[3] Grade Private Evidence
-       ┌────────┴────────┐
-       │                 │
-     GOOD               WEAK
-       │                 │
-       ▼                 ▼
-Generate Troubleshooting [4] Tavily Web Search
-Response from KB              ↓
-       │               [5] Grade Web Evidence
-       │                 ┌────┴─────┐
-       │                 │          │
-       │               GOOD        WEAK
-       │                 │          │
-       │                 ▼          ▼
-       │           Generate Web  [6] Rewrite Query
-       │             Response         ↓
-       │                 │      Retry Private KB
-       │                 │            ↓
-       │                 │     Max retry reached?
-       │                 │            ↓
-       │                 │   Insufficient Evidence
-       └────────┬────────┴────────────┘
-                ↓
-   Employee Indicates Issue Status
-                ↓
-[7] Agent Evaluates Conversation
-   ├── Issue resolved / informational ────→ Continue Normally (No Ticket)
-   │
-   └── Unresolved & human IT support required
-                ↓
-[8] Invoke create_ticket Tool
-                ↓
-   Extract & Validate Ticket Details
-                ↓
-   Save via Ticket Management Service in SQLite
-                ↓
-   Return Actual Ticket ID & DB Result
-                ↓
-   Display Ticket Confirmation in Chatbot
-Why Agentic?Normal RAG does approximately this:Question → Retrieve → Generate
-This project makes decisions:Question
- → Route
- → Retrieve
- → Evaluate evidence
- → Choose KB or Web
- → Rewrite if needed
- → Retry
- → Generate grounded answer
- → Evaluate whether issue is resolved or requires escalation
- → Invoke create_ticket only when human IT intervention is needed
-The system therefore controls what to do next based on its current state. Ticket creation does not happen for every IT question—the LLM evaluates the conversation and decides when create_ticket should be invoked.5. Main Technology StackLayerTechnologyPurposeAgent workflowLangGraphStateful routing, conditional decisions, and create_ticket tool invocationLLMGroqRouting, grading, rewriting, answer generation, and ticket-escalation decisionsEmbeddingsHuggingFace all-MiniLM-L6-v2Local 384-dimensional embeddingsVector DBPineconePrivate enterprise knowledge baseExternal searchTavilyFallback when company KB is insufficientAPIFastAPIBackend, chat/ingestion REST endpoints, and ticket management endpoints (/api/tickets)Ticket serviceTicket Management ServiceValidation, unique ticket ID generation, and SQLite ticket CRUD operationsFrontendHTML/CSS/JavaScriptEmployee-facing chatbot interface and ticket confirmation displayAudit & PersistenceSQLiteExisting decision-path audit logging plus separate tickets table persistencePackagingDockerReproducible deployment6. Project StructureFDE_Agentic_RAG_IT_Copilot/
+              ┌───────────────┴────────────────┐
+              │                                │
+              ▼                                ▼
+    ┌─────────────────────┐        ┌──────────────────────┐
+    │     LangGraph       │        │  Ticket Management   │
+    │ Agentic RAG Control │        │       Service        │
+    └──────────┬──────────┘        └──────────┬───────────┘
+               │                              │
+      ┌────────┼────────┬─────────────┐        │
+      │        │        │             │        │
+      ▼        ▼        ▼             ▼        │
+ ┌─────────┐ ┌────────┐ ┌──────────┐ ┌───────────────┐
+ │ Private │ │ Tavily │ │  Groq    │ │ create_ticket │
+ │   KB    │ │  Web   │ │   LLM    │ │     Tool      │
+ │Pinecone │ │ Search │ │          │ │               │
+ └────┬────┘ └───┬────┘ └──────────┘ └───────┬───────┘
+      │          │                          │
+      └──────────┴──────────────────────────┘
+                                             │
+                                             ▼
+                                  ┌───────────────────────┐
+                                  │  Existing SQLite DB   │
+                                  │                       │
+                                  │  ┌─────────────────┐  │
+                                  │  │ Audit Log Table │  │
+                                  │  ├─────────────────┤  │
+                                  │  │  tickets Table  │  │
+                                  │  └─────────────────┘  │
+                                  └───────────────────────┘
+```
+
+When human IT support is required, the LangGraph agent invokes the `create_ticket` tool. The tool calls the Ticket Management Service, which validates and saves the ticket in a separate `tickets` table inside the existing SQLite database.
+
+The existing audit logging functionality remains separate and unchanged.
+
+---
+
+## 4. Agentic RAG Workflow
+
+This follows the same core implementation pattern as the reference notebook, extended with LLM-driven autonomous ticket creation when troubleshooting fails.
+
+```text
+Employee Asks Question / Sends Message
+              ↓
+       [1] Route Question
+              │
+       ┌──────┴──────────────┐
+       │                    │
+    Greeting             IT Support
+       │                    │
+       ▼                    ▼
+ Direct Answer      [2] Retrieve from
+                    Private Pinecone KB
+                            ↓
+                    [3] Grade Private Evidence
+                            │
+                     ┌──────┴──────┐
+                     │             │
+                   GOOD           WEAK
+                     │             │
+                     ▼             ▼
+              Generate KB    [4] Tavily Web Search
+              Response              ↓
+                     │       [5] Grade Web Evidence
+                     │             │
+                     │       ┌─────┴─────┐
+                     │       │           │
+                     │     GOOD         WEAK
+                     │       │           │
+                     │       ▼           ▼
+                     │   Generate    [6] Rewrite Query
+                     │   Web Answer        ↓
+                     │                Retry Private KB
+                     │                     ↓
+                     │                Max Retry?
+                     │                     ↓
+                     │              Insufficient Evidence
+                     │
+                     └─────────┬───────────┘
+                               ↓
+                   Employee Indicates Issue Status
+                               ↓
+                    [7] Agent Evaluates Conversation
+                               │
+                     ┌─────────┴────────────┐
+                     │                      │
+               Resolved / Normal      Unresolved &
+                 Information          Human Support Needed
+                     │                      │
+                     ▼                      ▼
+              Continue Normally     [8] Invoke create_ticket
+              (No Ticket)                    Tool
+                                              ↓
+                                   Extract & Validate Details
+                                              ↓
+                                   Ticket Management Service
+                                              ↓
+                                      Save Ticket in SQLite
+                                              ↓
+                                    Return Actual Ticket ID
+                                              ↓
+                                    Display Confirmation
+                                        in Chatbot
+```
+
+### Why Agentic?
+
+Normal RAG does approximately this:
+
+```text
+Question → Retrieve → Generate
+```
+
+This project makes decisions:
+
+```text
+Question
+  → Route
+  → Retrieve
+  → Evaluate evidence
+  → Choose KB or Web
+  → Rewrite if needed
+  → Retry
+  → Generate grounded answer
+  → Evaluate whether the issue is resolved
+  → Decide whether human escalation is required
+  → Invoke create_ticket when necessary
+```
+
+The system therefore controls **what to do next** based on its current state.
+
+Ticket creation does not happen for every IT question. The LLM evaluates the conversation and decides when the `create_ticket` tool should be invoked.
+
+---
+
+## 5. Main Technology Stack
+
+| Layer | Technology | Purpose |
+|---|---|---|
+| Agent workflow | LangGraph | Stateful routing, conditional decisions, and ticket tool invocation |
+| LLM | Groq | Routing, grading, rewriting, answer generation, and ticket escalation decisions |
+| Embeddings | HuggingFace `all-MiniLM-L6-v2` | Local 384-dimensional embeddings |
+| Vector DB | Pinecone | Private enterprise knowledge base |
+| External search | Tavily | Fallback when company KB is insufficient |
+| API | FastAPI | Backend, REST endpoints, and ticket management APIs |
+| Ticket service | Ticket Management Service | Ticket validation, unique ID generation, and SQLite CRUD operations |
+| Frontend | HTML/CSS/JavaScript | Employee-facing interface and ticket confirmation display |
+| Audit & Persistence | SQLite | Existing audit logging and separate ticket persistence |
+| Packaging | Docker | Reproducible deployment |
+
+---
+
+## 6. Project Structure
+
+```text
+FDE_Agentic_RAG_IT_Copilot/
 │
 ├── app/
 │   ├── api/
@@ -138,12 +275,12 @@ The system therefore controls what to do next based on its current state. Ticket
 │   ├── rag/
 │   │   ├── state.py               # LangGraph state + structured decisions
 │   │   ├── vectorstore.py         # Pinecone + embeddings
-│   │   └── workflow.py            # Complete Agentic RAG graph + create_ticket tool
+│   │   └── workflow.py            # Agentic RAG graph + ticket tool integration
 │   │
 │   ├── services/
-│   │   ├── audit.py               # SQLite query audit (kept separate and unchanged)
+│   │   ├── audit.py               # SQLite query audit
 │   │   ├── ingestion.py           # PDF/TXT/MD/DOCX loading + chunking
-│   │   └── <ticket_service>.py    # Ticket management service (verify exact filename in repo)
+│   │   └── ticket_service.py      # Ticket management service
 │   │
 │   └── main.py                    # FastAPI application
 │
@@ -169,11 +306,44 @@ The system therefore controls what to do next based on its current state. Ticket
 ├── requirements.txt
 ├── run.py
 └── README.md
-7. SetupStep 1 — Create virtual environmentpython -m venv venv
-Windows:venv\Scripts\activate
-macOS/Linux:source venv/bin/activate
-Step 2 — Install dependenciespip install -r requirements.txt
-Step 3 — Configure environmentCreate a .env file in the project root directory with the following variables:# LLM API Keys
+```
+
+*Note: Verify the ticket service filename and all other paths against the actual repository before finalizing this structure.*
+
+---
+
+## 7. Setup
+
+### Step 1 — Create virtual environment
+
+```bash
+python -m venv venv
+```
+
+Windows:
+
+```bash
+venv\Scripts\activate
+```
+
+macOS/Linux:
+
+```bash
+source venv/bin/activate
+```
+
+### Step 2 — Install dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+### Step 3 — Configure environment
+
+Create a `.env` file in the project root directory with the following variables:
+
+```env
+# LLM API Keys
 GROQ_API_KEY=your_groq_api_key_here
 OPENAI_API_KEY=your_openai_api_key_here
 
@@ -195,52 +365,261 @@ ADMIN_API_KEY=change-me-in-production
 
 # Application Settings
 APP_ENV=development
-Environment Variable ReferenceVariableDescriptionExampleRequiredGROQ_API_KEYAPI key for Groq LLM (routing, grading, generation)gsk_...✅ YesOPENAI_API_KEYAPI key for OpenAI (embeddings and fallback LLM)sk-...✅ YesTAVILY_API_KEYAPI key for Tavily web searchtvly-...✅ YesPINECONE_API_KEYAPI key for Pinecone vector databasepckey-...✅ YesPINECONE_INDEX_NAMEPinecone index namefde-it-support-rag⚠️ Optional (default: fde-it-support-rag)PINECONE_NAMESPACEPinecone namespace for document isolationcompany-it-kb⚠️ Optional (default: company-it-kb)GROQ_MODELGroq model identifieropenai/gpt-oss-20b⚠️ Optional (default: openai/gpt-oss-20b)OPENAI_MODELOpenAI model identifiergpt-4o-mini⚠️ Optional (default: gpt-4o-mini)EMBEDDING_MODELEmbedding model for vectorizationtext-embedding-3-small⚠️ Optional (default: text-embedding-3-small)ADMIN_API_KEYSecret key for admin endpoints (document ingestion)your-secure-key⚠️ Optional (default: change-me)APP_ENVApplication environmentdevelopment or production⚠️ Optional (default: development)⚠️ Important Security Notes:Never commit .env to version control. Add it to .gitignore.Change ADMIN_API_KEY to a secure random value in production.Use environment variables instead of hardcoding secrets.Restrict API key access to only the services that need them.Step 4 — Load sample company knowledgepython ingest_sample_kb.py
-This demonstrates the RAG ingestion pipeline:Company Documents
-   ↓
+```
+
+#### Environment Variable Reference
+
+| Variable | Description | Example | Required |
+|---|---|---|---|
+| `GROQ_API_KEY` | API key for Groq LLM (routing, grading, generation) | `gsk_...` | Yes |
+| `OPENAI_API_KEY` | API key for OpenAI (embeddings and fallback LLM) | `sk-...` | Yes |
+| `TAVILY_API_KEY` | API key for Tavily web search | `tvly-...` | Yes |
+| `PINECONE_API_KEY` | API key for Pinecone vector database | `pckey-...` | Yes |
+| `PINECONE_INDEX_NAME` | Pinecone index name | `fde-it-support-rag` | Optional |
+| `PINECONE_NAMESPACE` | Pinecone namespace for document isolation | `company-it-kb` | Optional |
+| `GROQ_MODEL` | Groq model identifier | `openai/gpt-oss-20b` | Optional |
+| `OPENAI_MODEL` | OpenAI model identifier | `gpt-4o-mini` | Optional |
+| `EMBEDDING_MODEL` | Embedding model | `text-embedding-3-small` | Optional |
+| `ADMIN_API_KEY` | Secret key for admin endpoints (document ingestion) | `your-secure-key` | Optional |
+| `APP_ENV` | Application environment | `development` or `production` | Optional |
+
+**Important Security Notes:**
+
+- Never commit `.env` to version control. Add it to `.gitignore`.
+- Change `ADMIN_API_KEY` to a secure random value in production.
+- Use environment variables instead of hardcoding secrets.
+- Restrict API key access to only the services that need them.
+
+### Step 4 — Load sample company knowledge
+
+```bash
+python ingest_sample_kb.py
+```
+
+This demonstrates the RAG ingestion pipeline:
+
+```text
+Company Documents
+      ↓
 Load Documents
-   ↓
+      ↓
 Chunk Text
-   ↓
+      ↓
 HuggingFace Embeddings
-   ↓
+      ↓
 Pinecone Vector Database
-Step 5 — Run the applicationpython run.py
-Open:http://127.0.0.1:8000
-FastAPI API docs:http://127.0.0.1:8000/docs
-8. Classroom Demo ScenariosDemo A — Private KB SuccessAsk:How do I connect to the company VPN from home?Expected path:Router → KB
+```
+
+### Step 5 — Run the application
+
+```bash
+python run.py
+```
+
+Open:
+
+```text
+http://127.0.0.1:8000
+```
+
+FastAPI API docs:
+
+```text
+http://127.0.0.1:8000/docs
+```
+
+---
+
+## 8. Classroom Demo Scenarios
+
+### Demo A — Private KB Success
+
+Ask:
+
+> **How do I connect to the company VPN from home?**
+
+Expected path:
+
+```text
+Router → KB
 Private KB Retrieval
 KB Grade → GOOD
 Generate from Private KB
-Teaching point:Trusted internal company knowledge is preferred. No public web call is necessary.Demo B — Company Policy QuestionAsk:Can IT support ask me to share my MFA code?The internal handbook says employees must never share passwords or MFA codes with support personnel.Expected path:Router → KB
+```
+
+Teaching point:
+
+> Trusted internal company knowledge is preferred. No public web call is necessary.
+
+### Demo B — Company Policy Question
+
+Ask:
+
+> **Can IT support ask me to share my MFA code?**
+
+The internal handbook says employees must never share passwords or MFA codes with support personnel.
+
+Expected path:
+
+```text
+Router → KB
 Private KB Retrieval
 KB Grade → GOOD
 Private KB Answer
-Teaching point:RAG allows the model to answer using company-specific information it was never trained on.Demo C — External / Current InformationAsk:What is the latest Microsoft Teams outage guidance?Expected path when internal documents do not answer it:Router → KB
+```
+
+Teaching point:
+
+> RAG allows the model to answer using company-specific information it was never trained on.
+
+### Demo C — External / Current Information
+
+Ask:
+
+> **What is the latest Microsoft Teams outage guidance?**
+
+Expected path when internal documents do not answer it:
+
+```text
+Router → KB
 Private KB Retrieval
 KB Grade → WEAK
 Tavily Search
 Web Grade → GOOD
 Web Answer
-Teaching point:Agentic RAG can choose another information source rather than blindly answering from irrelevant vectors.Demo D — Query RewriteAsk a deliberately vague question such as:My work communication app is acting strange after the new update. What should I do?If both KB and first external retrieval are weak, the workflow can rewrite the query and retry.Teaching point:Retrieval failure does not immediately mean failure. An agent can improve the search query and try again while using a retry guard to avoid loops.Demo E — Direct ConversationAsk:Hello!Expected path:Router → DIRECT
+```
+
+Teaching point:
+
+> Agentic RAG can choose another information source rather than blindly answering from irrelevant vectors.
+
+### Demo D — Query Rewrite
+
+Ask a deliberately vague question such as:
+
+> **My work communication app is acting strange after the new update. What should I do?**
+
+If both KB and first external retrieval are weak, the workflow can rewrite the query and retry.
+
+Teaching point:
+
+> Retrieval failure does not immediately mean failure. An agent can improve the search query and try again while using a retry guard to avoid loops.
+
+### Demo E — Direct Conversation
+
+Ask:
+
+> **Hello!**
+
+Expected path:
+
+```text
+Router → DIRECT
 Direct Answer
-Teaching point:Not every message should trigger expensive vector search or web search.Demo F — Autonomous IT Ticket CreationExample ConversationEmployee:"My office VPN is not connecting. I restarted my laptop, but it still doesn't work."Assistant:Provides VPN troubleshooting instructions retrieved from the private knowledge base.Employee:"I followed all the steps, but my VPN is still not connecting."Expected BehaviorAgent recognizes that troubleshooting did not resolve the issue.Agent determines that human IT support is required.Agent invokes the create_ticket tool.Ticket details are extracted and validated.Ticket is stored in SQLite.A unique ticket ID is generated.Employee receives ticket confirmation.Example TicketTicket ID: IT-1001Category: NetworkPriority: HighStatus: OpenNote: Successfully resolved issues (where the employee confirms the troubleshooting steps fixed the problem) and normal informational questions must not generate tickets.9. Document Upload DemoThe sidebar contains Add Company Document.Use the ADMIN_API_KEY from .env.Upload one of:.pdf.txt.md.docxThe backend performs:Upload
-  ↓
+```
+
+Teaching point:
+
+> Not every message should trigger expensive vector search or web search.
+
+### Demo F — Autonomous IT Ticket Creation
+
+**Example Conversation**
+
+Employee:
+
+> My office VPN is not connecting. I restarted my laptop, but it still doesn't work.
+
+Assistant:
+
+Provides VPN troubleshooting instructions retrieved from the private knowledge base.
+
+Employee:
+
+> I followed all the steps, but my VPN is still not connecting.
+
+**Expected Behavior**
+
+1. Agent recognizes that troubleshooting did not resolve the issue.
+2. Agent determines that human IT support is required.
+3. Agent invokes the `create_ticket` tool.
+4. Ticket details are extracted and validated.
+5. Ticket is stored in SQLite.
+6. A unique ticket ID is generated.
+7. Employee receives ticket confirmation.
+
+**Example Ticket**
+
+| Field | Value |
+|---|---|
+| Ticket ID | IT-1001 |
+| Category | Network |
+| Priority | High |
+| Status | Open |
+
+**Teaching point:**
+
+> The agent can autonomously escalate unresolved IT issues instead of repeatedly providing the same troubleshooting instructions.
+
+Successfully resolved issues and normal informational questions must not generate tickets.
+
+---
+
+## 9. Document Upload Demo
+
+The sidebar contains **Add Company Document**.
+
+Use the `ADMIN_API_KEY` from `.env`.
+
+Upload one of:
+
+- `.pdf`
+- `.txt`
+- `.md`
+- `.docx`
+
+The backend performs:
+
+```text
+Upload
+   ↓
 Validate Type
-  ↓
+   ↓
 Load Text
-  ↓
+   ↓
 Recursive Chunking
-  ↓
+   ↓
 Embeddings
-  ↓
+   ↓
 Pinecone Indexing
-  ↓
+   ↓
 Immediately Available for Retrieval
-This is useful in an FDE demonstration because the customer does not want to edit Python every time a new policy is published.10. API EndpointsGET /api/healthHealth check.POST /api/chatRequest:{
+```
+
+This is useful in an FDE demonstration because the customer does not want to edit Python every time a new policy is published.
+
+---
+
+## 10. API Endpoints
+
+### `GET /api/health`
+
+Health check.
+
+### `POST /api/chat`
+
+Request:
+
+```json
+{
   "question": "How do I reset my company password?"
 }
-Response contains:{
+```
+
+Response contains:
+
+```json
+{
   "answer": "...",
   "source_used": "private_kb",
   "trace": [
@@ -251,4 +630,130 @@ Response contains:{
   ],
   "citations": []
 }
-POST /api/ingestProtected by the X-Admin-Key request header.Uploads a document and adds its chunks to Pinecone.Ticket Management EndpointsMethodEndpointDescriptionPOST/api/ticketsCreate a ticketGET/api/tickets/{ticket_id}Retrieve a ticket by IDGET/api/ticketsRetrieve all ticketsPOST /api/ticketsCreates a new IT support ticket using the shared ticket management service (the same service invoked by the LangGraph create_ticket tool).Request body fields (verify exact schema in your FastAPI route/model definition):issue: Short description of the employee's problem.category: Network, Hardware, Software, Account, or Other.priority: Low, Medium, or High.description: Detailed problem description, including troubleshooting already attempted.Response returns the persisted ticket record (ticket_id, issue, category, priority, description, status, created_at, created_by).GET /api/tickets/{ticket_id}Retrieves a specific ticket from SQLite by its unique ticket_id (e.g., IT-1001). Returns 404 if the ticket ID does not exist.GET /api/ticketsRetrieves all stored tickets from the SQLite tickets table.11. Autonomous IT Support Ticket CreationFeature OverviewThe Autonomous IT Support Ticket Creation feature enables the copilot to escalate unresolved employee IT problems when self-service troubleshooting is not enough. Instead of leaving an employee stuck after knowledge-base instructions fail, the LangGraph agent evaluates the conversation, calls the create_ticket tool when human IT intervention is needed, persists the ticket in SQLite, and returns the real ticket confirmation in the chatbot UI.Simulation Note: This is a simulated internal ticket management integration backed by SQLite—tickets are not delivered to an external third-party IT service desk.How Autonomous Ticket Creation WorksThe employee asks an IT question, and the existing Agentic RAG workflow retrieves troubleshooting steps from Pinecone (or Tavily if needed).The employee follows the steps and reports whether the issue is resolved.The LLM evaluates the conversation context and determines whether human IT intervention is required.When escalation is warranted, the agent invokes the create_ticket LangGraph tool with structured ticket details.The tool validates the inputs and calls the Python ticket management service directly (without making an internal HTTP call to FastAPI).The ticket management service generates a unique ticket_id and inserts a new row into the SQLite tickets table.The tool returns the actual database result, and the assistant displays the ticket confirmation and ID to the employee.When the Agent Creates TicketsThe agent should invoke create_ticket when:The employee explicitly states that the problem remains unresolved after attempting troubleshooting steps.The issue requires human IT intervention (e.g., hardware replacement, backend account/network provisioning, or persistent access failure).Available troubleshooting instructions cannot resolve the problem.The employee explicitly requests escalation to IT support.If key details are missing before creating a ticket, the agent asks the employee for clarification rather than inventing facts.When the Agent Must Not Create TicketsThe agent must not create tickets for:Greetings or casual/general conversations.Normal informational or policy questions.Issues that were successfully resolved through the provided troubleshooting steps.Every new IT question automatically (ticket creation is an LLM-driven escalation decision, not a hardcoded rule).Ticket Information and FieldsEach ticket stored in the tickets table contains:FieldDescriptionticket_idUnique ticket identifier (e.g., IT-1001)issueShort description of the employee's problemcategoryNetwork, Hardware, Software, Account, or OtherpriorityLow, Medium, or HighdescriptionDetailed problem description, including troubleshooting steps already attemptedstatusOpen, In Progress, or Resolved (defaults to Open)created_atTicket creation timestampcreated_byAI AgentPriority ClassificationThe agent classifies ticket priority based on the impact of the actual issue (not solely the category):High: Critical access problems, major network issues, or issues preventing important work.Medium: Problems affecting normal work where a workaround may exist.Low: Minor issues or non-urgent requests.SQLite Ticket StorageUses the existing SQLite database infrastructure without introducing a second database.Stores tickets in a dedicated tickets table.Keeps the existing audit logging table and app/services/audit.py logic completely separate and unchanged.Uses parameterized SQL queries and proper transaction handling so tickets persist across application restarts.Duplicate-Ticket PreventionThe agent is instructed not to create duplicate tickets repeatedly for the same unresolved issue within the same conversation, and unique ID generation prevents ticket_id collisions in SQLite.Ticket Creation Failure HandlingThe create_ticket tool always returns the actual outcome of the SQLite database operation.If the database write fails, the assistant must report the failure honestly to the employee and never invent a ticket ID or claim that a ticket was created.The chatbot UI only renders a ticket confirmation when ticket creation succeeds.Example Employee ConversationEmployee: "My office VPN is not connecting. I restarted my laptop, but it still doesn't work."Assistant: Provides the company VPN troubleshooting instructions from the private knowledge base.Employee: "I followed those steps, but the VPN is still not connecting."Example Ticket Confirmation"Your issue could not be resolved through the available troubleshooting steps. I've created an IT support ticket for you.Ticket ID: IT-1001Category: NetworkPriority: HighStatus: OpenThe IT support team can now review your issue."
+```
+
+### `POST /api/ingest`
+
+Protected by the `X-Admin-Key` request header.
+
+Uploads a document and adds its chunks to Pinecone.
+
+### Ticket Management Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/tickets` | Create a ticket |
+| `GET` | `/api/tickets/{ticket_id}` | Retrieve a ticket by ID |
+| `GET` | `/api/tickets` | Retrieve all tickets |
+
+These endpoints use the same Ticket Management Service as the LangGraph `create_ticket` tool.
+
+**Ticket creation request and response formats should match the actual FastAPI request models and service implementation.**
+
+---
+
+## 11. Autonomous IT Support Ticket Creation
+
+### Feature Overview
+
+The Autonomous IT Support Ticket Creation feature enables the copilot to escalate unresolved employee IT problems when self-service troubleshooting is not enough.
+
+Instead of leaving an employee stuck after knowledge-base instructions fail, the LangGraph agent evaluates the conversation, calls the `create_ticket` tool when human IT intervention is needed, persists the ticket in SQLite, and returns the actual ticket confirmation in the chatbot UI.
+
+**Simulation Note:** This is a simulated internal ticket management integration backed by SQLite. Tickets are not delivered to an external third-party IT service desk.
+
+### How Autonomous Ticket Creation Works
+
+1. The employee asks an IT question, and the existing Agentic RAG workflow retrieves troubleshooting steps from Pinecone or Tavily when needed.
+2. The employee follows the steps and reports whether the issue is resolved.
+3. The LLM evaluates the conversation context and determines whether human IT intervention is required.
+4. When escalation is warranted, the agent invokes the `create_ticket` LangGraph tool with structured ticket details.
+5. The tool validates the inputs and calls the Python ticket management service directly, without making an unnecessary HTTP request to the application's own FastAPI API.
+6. The ticket management service generates a unique ticket ID and inserts a new row into the SQLite `tickets` table.
+7. The tool returns the actual database result, and the assistant displays the ticket confirmation and ID to the employee.
+
+### When the Agent Creates Tickets
+
+The agent should invoke `create_ticket` when:
+
+- The employee explicitly states that the problem remains unresolved after attempting troubleshooting steps.
+- The issue requires human IT intervention, such as hardware replacement, backend account/network provisioning, or persistent access failure.
+- Available troubleshooting instructions cannot resolve the problem.
+- The employee explicitly requests escalation to IT support.
+
+If key details are missing before creating a ticket, the agent should ask the employee for clarification rather than inventing facts.
+
+### When the Agent Must Not Create Tickets
+
+The agent must not create tickets for:
+
+- Greetings or casual/general conversations.
+- Normal informational or policy questions.
+- Issues successfully resolved through the provided troubleshooting steps.
+- Every new IT question automatically.
+
+Ticket creation is an LLM-driven escalation decision, not a hardcoded rule for a particular issue.
+
+### Ticket Information and Fields
+
+Each ticket stored in the `tickets` table contains:
+
+| Field | Description |
+|---|---|
+| `ticket_id` | Unique ticket identifier, such as `IT-1001` |
+| `issue` | Short description of the employee's problem |
+| `category` | Network, Hardware, Software, Account, or Other |
+| `priority` | Low, Medium, or High |
+| `description` | Detailed problem description, including troubleshooting steps already attempted |
+| `status` | Open, In Progress, or Resolved; defaults to Open |
+| `created_at` | Ticket creation timestamp |
+| `created_by` | AI Agent |
+
+### Priority Classification
+
+The agent classifies ticket priority based on the impact of the actual issue, not solely the category.
+
+- **High:** Critical access problems, major network issues, or issues preventing important work.
+- **Medium:** Problems affecting normal work where a workaround may exist.
+- **Low:** Minor issues or non-urgent requests.
+
+### SQLite Ticket Storage
+
+- Uses the existing SQLite database infrastructure without introducing a second database.
+- Stores tickets in a dedicated `tickets` table.
+- Keeps the existing audit logging table and functionality completely separate and unchanged.
+- Uses parameterized SQL queries and proper transaction handling.
+- Preserves tickets across application restarts.
+
+### Duplicate-Ticket Prevention
+
+The agent is instructed not to create duplicate tickets repeatedly for the same unresolved issue within the same conversation.
+
+Unique ID generation and database constraints should also prevent ticket ID collisions.
+
+### Ticket Creation Failure Handling
+
+The `create_ticket` tool returns the actual outcome of the SQLite database operation.
+
+If the database write fails:
+
+- The assistant must report the failure honestly.
+- The assistant must not invent a ticket ID.
+- The assistant must not claim that a ticket was created.
+- The chatbot must not display a successful ticket confirmation.
+
+### Example Ticket Confirmation
+
+When a ticket is successfully created, the assistant displays:
+
+> Your issue could not be resolved through the available troubleshooting steps. I've created an IT support ticket for you.
+
+**Ticket ID:** IT-1001
+
+**Category:** Network
+
+**Priority:** High
+
+**Status:** Open
+
+The IT support team can now review your issue.
