@@ -1,13 +1,14 @@
 import logging
 import uuid
 from pathlib import Path
-from fastapi import APIRouter, UploadFile, File, HTTPException, Header, Request, Response
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, UploadFile, File, HTTPException, Header, Request, Response, status
+from pydantic import BaseModel, Field, field_validator
 from app.core.config import get_settings
 from app.rag.workflow import ask
 from app.rag.vectorstore import add_documents 
 from app.services.ingestion import load_file, chunk_documents, SUPPORTED
 from app.services.audit import write_audit
+from app.services import ticket_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
@@ -17,6 +18,39 @@ settings = get_settings()
 class ChatRequest(BaseModel):
     question: str = Field(min_length=2, max_length=3000)
     thread_id: str | None = None
+
+
+class TicketCreateRequest(BaseModel):
+    issue: str = Field(min_length=3, max_length=300)
+    category: str = Field(description="Network, Hardware, Software, Account, or Other")
+    priority: str = Field(default="Medium", description="Low, Medium, or High")
+    description: str = Field(min_length=3, max_length=4000)
+    status: str = Field(default="Open", description="Open, In Progress, or Resolved")
+    created_by: str = Field(default="Employee", min_length=1, max_length=100)
+
+    @field_validator("category")
+    @classmethod
+    def validate_category(cls, value: str) -> str:
+        return ticket_service.normalize_category(value)
+
+    @field_validator("priority")
+    @classmethod
+    def validate_priority(cls, value: str) -> str:
+        return ticket_service.normalize_priority(value)
+
+    @field_validator("status")
+    @classmethod
+    def validate_status(cls, value: str) -> str:
+        return ticket_service.normalize_status(value)
+
+
+class TicketStatusUpdateRequest(BaseModel):
+    status: str = Field(description="Open, In Progress, or Resolved")
+
+    @field_validator("status")
+    @classmethod
+    def validate_status(cls, value: str) -> str:
+        return ticket_service.normalize_status(value)
 
 
 @router.get("/health")
@@ -57,6 +91,7 @@ def chat(payload: ChatRequest, request: Request, response: Response):
             "citations": result.get("citations", []),
             "rewritten_query": result.get("current_query", payload.question),
             "thread_id": thread_id,
+            "ticket": result.get("ticket"),
         }
 
     except Exception as exc:
@@ -81,3 +116,60 @@ async def ingest(file: UploadFile = File(...), x_admin_key: str = Header(default
     chunks = chunk_documents(docs)
     ids = add_documents(chunks)
     return {"message": "Document indexed", "file": dest.name, "chunks": len(chunks), "ids_created": len(ids)}
+
+
+@router.post("/tickets", status_code=status.HTTP_201_CREATED)
+def create_ticket_endpoint(payload: TicketCreateRequest):
+    try:
+        return ticket_service.create_ticket(
+            issue=payload.issue,
+            category=payload.category,
+            priority=payload.priority,
+            description=payload.description,
+            status=payload.status,
+            created_by=payload.created_by,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/tickets")
+def list_tickets_endpoint(
+    status_filter: str | None = None,
+    category: str | None = None,
+    priority: str | None = None,
+):
+    try:
+        tickets = ticket_service.list_tickets(
+            status=status_filter,
+            category=category,
+            priority=priority,
+        )
+        return {"tickets": tickets, "count": len(tickets)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/tickets/{ticket_id}")
+def get_ticket_endpoint(ticket_id: str):
+    ticket = ticket_service.get_ticket_by_id(ticket_id)
+    if not ticket:
+        raise HTTPException(status_code=404, detail=f"Ticket '{ticket_id}' not found")
+    return ticket
+
+
+@router.patch("/tickets/{ticket_id}")
+def update_ticket_status_endpoint(ticket_id: str, payload: TicketStatusUpdateRequest):
+    try:
+        ticket = ticket_service.update_ticket_status(ticket_id, payload.status)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    if not ticket:
+        raise HTTPException(status_code=404, detail=f"Ticket '{ticket_id}' not found")
+    return ticket

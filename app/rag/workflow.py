@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 from typing import Literal
@@ -8,6 +9,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import StateGraph, START, END
 from app.core.config import get_settings
 from app.rag.state import AgentState, RouteDecision, EvidenceGrade
+from app.rag.tools import create_ticket
 from app.rag.vectorstore import get_retriever
 
 logger = logging.getLogger(__name__)
@@ -82,6 +84,12 @@ def _troubleshooting_context(state: AgentState) -> str:
         parts.append("Steps previously suggested: " + "; ".join(state["suggested_steps"]))
     if state.get("attempted_steps"):
         parts.append("Steps user already tried: " + "; ".join(state["attempted_steps"]))
+    if state.get("created_tickets"):
+        ticket_summaries = [
+            f"{t['ticket_id']} ({t['issue']}, {t['category']}, {t['priority']}, {t['status']})"
+            for t in state["created_tickets"]
+        ]
+        parts.append("Tickets already created in this conversation: " + "; ".join(ticket_summaries))
     return "\n".join(parts)
 
 def _extract_steps(text: str) -> list[str]:
@@ -406,6 +414,135 @@ def insufficient(state: AgentState):
         "trace": add_trace(state, "Stopped → insufficient reliable evidence"),
     }
 
+
+def _replace_last_ai_message(state: AgentState, content: str) -> AIMessage:
+    for msg in reversed(state.get("messages", [])):
+        if isinstance(msg, AIMessage):
+            return AIMessage(id=msg.id, content=content) if msg.id else AIMessage(content=content)
+    return AIMessage(content=content)
+
+
+def evaluate_escalation(state: AgentState):
+    history_text = _format_history(state.get("messages", [])[:-1])
+    ts_context = _troubleshooting_context(state)
+    prompt = f"""
+You evaluate whether an enterprise IT support conversation requires creating an IT support ticket via the `create_ticket` tool.
+
+Call `create_ticket` ONLY when one of these is true:
+1. Self-service troubleshooting steps have failed or the employee reports the issue still persists after trying them.
+2. The employee explicitly requests escalation or asks to open/create an IT support ticket (and the issue is known).
+3. The issue clearly requires human IT intervention (such as physical hardware damage/replacement, backend account or network provisioning, locked account after self-service recovery failed, or persistent failure with no remaining self-service fix).
+
+Do NOT call `create_ticket` when:
+1. The message is a greeting, thanks, casual chat, or a question about conversation history.
+2. The employee is asking a normal informational, policy, or first-time how-to question where troubleshooting has not failed yet and human-only intervention is not required.
+3. The employee indicates the issue is resolved or working now.
+4. A ticket has ALREADY been created in this conversation for the same unresolved issue (see "Tickets already created in this conversation" below).
+
+Missing-details rule:
+If the employee explicitly asks to create a ticket or escalate, AND there is NO clear IT problem described anywhere in the conversation yet, do NOT call `create_ticket`. Instead, reply starting with `CLARIFY: ` followed by a concise question asking for the problem details.
+
+Otherwise, if no ticket should be created, reply ONLY with `NO_TICKET`. Do NOT answer the IT question yourself.
+
+Conversation history:
+{history_text}
+{ts_context}
+
+Latest user message: {state['question']}
+Draft assistant response (from {state.get('source_used', '')}): {state.get('answer', '')}
+"""
+    try:
+        model_with_tools = llm().bind_tools([create_ticket])
+        ai_msg = model_with_tools.invoke(prompt)
+        tool_calls = getattr(ai_msg, "tool_calls", None) or []
+        ticket_call = next((tc for tc in tool_calls if tc.get("name") == "create_ticket"), None)
+        if ticket_call:
+            return {
+                "pending_ticket_call": ticket_call,
+                "trace": add_trace(state, "Escalation check → ticket required"),
+            }
+        text = (ai_msg.content or "").strip()
+        if text.upper().startswith("CLARIFY:"):
+            clarify_text = text[len("CLARIFY:"):].strip()
+            if clarify_text:
+                return {
+                    "pending_ticket_call": None,
+                    "answer": clarify_text,
+                    "messages": [_replace_last_ai_message(state, clarify_text)],
+                    "trace": add_trace(state, "Escalation check → requested missing details"),
+                }
+        return {
+            "pending_ticket_call": None,
+            "trace": add_trace(state, "Escalation check → no ticket needed"),
+        }
+    except Exception as exc:
+        logger.warning("Escalation evaluation skipped due to: %s", exc)
+        return {
+            "pending_ticket_call": None,
+            "trace": add_trace(state, "Escalation check → skipped"),
+        }
+
+
+def after_escalation(state: AgentState) -> Literal["create_ticket_tool", "end"]:
+    return "create_ticket_tool" if state.get("pending_ticket_call") else "end"
+
+
+def create_ticket_tool(state: AgentState):
+    tool_call = state.get("pending_ticket_call")
+    if not tool_call:
+        return {"pending_ticket_call": None}
+
+    tool_message = create_ticket.invoke(tool_call)
+    raw_content = tool_message.content
+    try:
+        payload = json.loads(raw_content) if isinstance(raw_content, str) else raw_content
+    except Exception:
+        payload = {"success": False, "error": str(raw_content)}
+
+    if isinstance(payload, dict) and payload.get("success") and payload.get("ticket"):
+        ticket = payload["ticket"]
+        lead = (
+            "Your issue could not be resolved through the available troubleshooting steps. "
+            "I've created an IT support ticket for you."
+            if state.get("attempted_steps")
+            else "I've created an IT support ticket for your issue so our IT team can assist you."
+        )
+        confirmation = (
+            f"{lead}\n\n"
+            f"Ticket ID: {ticket['ticket_id']}\n"
+            f"Category: {ticket['category']}\n"
+            f"Priority: {ticket['priority']}\n"
+            f"Status: {ticket['status']}\n\n"
+            "The IT support team can now review your issue."
+        )
+        created_tickets = [*state.get("created_tickets", []), ticket]
+        return {
+            "ticket": ticket,
+            "created_tickets": created_tickets,
+            "pending_ticket_call": None,
+            "answer": confirmation,
+            "messages": [_replace_last_ai_message(state, confirmation)],
+            "trace": [
+                *state.get("trace", []),
+                f"Tool → create_ticket ({ticket['ticket_id']})",
+                f"Ticket created → {ticket['ticket_id']} ({ticket['category']} / {ticket['priority']} / {ticket['status']})",
+            ],
+        }
+
+    failure_msg = (
+        "I determined that your issue requires IT support escalation, "
+        "but I could not save the support ticket to the database right now. "
+        "No ticket was created. Please contact the IT Service Desk directly or try again."
+    )
+    return {
+        "ticket": None,
+        "pending_ticket_call": None,
+        "answer": failure_msg,
+        "messages": [_replace_last_ai_message(state, failure_msg)],
+        "trace": [*state.get("trace", []), "Tool → create_ticket (FAILED)"],
+    }
+
+
 # This function does is: 
 # Here we add all the nodes and edges to the graph
 def build_graph():
@@ -421,6 +558,8 @@ def build_graph():
         "generate_from_web": generate_from_web,
         "direct_answer": direct_answer,
         "insufficient": insufficient,
+        "evaluate_escalation": evaluate_escalation,
+        "create_ticket_tool": create_ticket_tool,
     }.items():
         graph.add_node(name, fn)
 
@@ -439,10 +578,14 @@ def build_graph():
         "generate_from_web": "generate_from_web", "rewrite_query": "rewrite_query", "insufficient": "insufficient"
     })
     graph.add_edge("rewrite_query", "retrieve_kb")
-    graph.add_edge("generate_from_kb", END)
-    graph.add_edge("generate_from_web", END)
-    graph.add_edge("direct_answer", END)
-    graph.add_edge("insufficient", END)
+    graph.add_edge("generate_from_kb", "evaluate_escalation")
+    graph.add_edge("generate_from_web", "evaluate_escalation")
+    graph.add_edge("direct_answer", "evaluate_escalation")
+    graph.add_edge("insufficient", "evaluate_escalation")
+    graph.add_conditional_edges("evaluate_escalation", after_escalation, {
+        "create_ticket_tool": "create_ticket_tool", "end": END
+    })
+    graph.add_edge("create_ticket_tool", END)
     return graph.compile(checkpointer=_checkpointer)
 
 # calling the build_graph() method to create the graph
@@ -467,6 +610,8 @@ def ask(question: str, thread_id: str | None = None):
         "retry_count": 0,
         "trace": [],
         "citations": [],
+        "ticket": None,
+        "pending_ticket_call": None,
     }
     config = {"configurable": {"thread_id": resolved_thread_id}}
     existing = agent_graph.get_state(config)

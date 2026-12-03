@@ -51,3 +51,6 @@ class AgentState(TypedDict):
     active_issue: str # ongoing IT issue in the conversation
     suggested_steps: List[str] # troubleshooting steps suggested so far
     attempted_steps: List[str] # troubleshooting steps user confirmed trying
+    ticket: dict | None # ticket created in the current turn, if any
+    created_tickets: List[dict] # tickets created so far in this conversation
+    pending_ticket_call: dict | None # pending create_ticket tool call

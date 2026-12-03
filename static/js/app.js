@@ -9,10 +9,11 @@ let threadId = (window.crypto && window.crypto.randomUUID)
 
 function escapeHtml(s=''){return s.replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));}
 function formatText(s=''){return escapeHtml(s).replace(/\n/g,'<br>');}
-function addMessage(role, text, source='', citations=[]){
+function addMessage(role, text, source='', citations=[], ticket=null){
   const wrap=document.createElement('div'); wrap.className=`message ${role}`;
   const citeHtml=citations.length?`<div class="citations"><strong>Sources</strong><br>${citations.map(c=>c.url?`<a href="${escapeHtml(c.url)}" target="_blank" rel="noopener">${escapeHtml(c.title)}</a>`:escapeHtml(c.title)).join('<br>')}</div>`:'';
-  wrap.innerHTML=`<div class="avatar">AI</div><div class="bubble">${formatText(text)}${source?`<div class="answer-source">Source: ${escapeHtml(source)}</div>`:''}${citeHtml}</div>`;
+  const ticketHtml=(ticket&&ticket.ticket_id)?`<div class="ticket-card"><div class="ticket-card-title">IT Support Ticket Created</div><div class="ticket-grid"><div><span>Ticket ID</span><strong>${escapeHtml(ticket.ticket_id)}</strong></div><div><span>Category</span><strong>${escapeHtml(ticket.category||'')}</strong></div><div><span>Priority</span><strong>${escapeHtml(ticket.priority||'')}</strong></div><div><span>Status</span><strong>${escapeHtml(ticket.status||'')}</strong></div></div></div>`:'';
+  wrap.innerHTML=`<div class="avatar">AI</div><div class="bubble">${formatText(text)}${ticketHtml}${source?`<div class="answer-source">Source: ${escapeHtml(source)}</div>`:''}${citeHtml}</div>`;
   chat.appendChild(wrap); chat.scrollTop=chat.scrollHeight;
 }
 function renderTrace(items=[]){trace.innerHTML=items.length?items.map(x=>`<div class="trace-item">${escapeHtml(x)}</div>`).join(''):'<div class="empty">No trace.</div>';}
@@ -23,7 +24,7 @@ async function askAgent(q){
     const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,thread_id:threadId})});
     const data=await res.json(); if(!res.ok) throw new Error(data.detail||'Request failed');
     if(data.thread_id) threadId=data.thread_id;
-    addMessage('assistant',data.answer,data.source_used,data.citations||[]); renderTrace(data.trace||[]); sourceUsed.textContent=data.source_used;
+    addMessage('assistant',data.answer,data.source_used,data.citations||[],data.ticket||null); renderTrace(data.trace||[]); sourceUsed.textContent=data.source_used;
   }catch(e){addMessage('assistant',`Error: ${e.message}`); renderTrace(['Request failed']); sourceUsed.textContent='Error';}
   finally{btn.disabled=false;}
 }
