@@ -16,6 +16,13 @@ init_db()
 
 app = FastAPI(title=settings.app_name, version="1.0.0")
 
+@app.middleware("http")
+async def no_stale_static_cache(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
 app.include_router(router)
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))

@@ -3,6 +3,9 @@ const form = document.getElementById('chatForm');
 const question = document.getElementById('question');
 const trace = document.getElementById('trace');
 const sourceUsed = document.getElementById('sourceUsed');
+let threadId = (window.crypto && window.crypto.randomUUID)
+  ? window.crypto.randomUUID()
+  : `thread-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
 function escapeHtml(s=''){return s.replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));}
 function formatText(s=''){return escapeHtml(s).replace(/\n/g,'<br>');}
@@ -17,8 +20,9 @@ async function askAgent(q){
   addMessage('user',q); question.value=''; renderTrace(['Running LangGraph workflow...']); sourceUsed.textContent='Running';
   const btn=form.querySelector('button'); btn.disabled=true;
   try{
-    const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q})});
+    const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,thread_id:threadId})});
     const data=await res.json(); if(!res.ok) throw new Error(data.detail||'Request failed');
+    if(data.thread_id) threadId=data.thread_id;
     addMessage('assistant',data.answer,data.source_used,data.citations||[]); renderTrace(data.trace||[]); sourceUsed.textContent=data.source_used;
   }catch(e){addMessage('assistant',`Error: ${e.message}`); renderTrace(['Request failed']); sourceUsed.textContent='Error';}
   finally{btn.disabled=false;}

@@ -1,7 +1,10 @@
 import logging
+import re
 from typing import Literal
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_groq import ChatGroq
 from langchain_tavily import TavilySearch
+from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import StateGraph, START, END
 from app.core.config import get_settings
 from app.rag.state import AgentState, RouteDecision, EvidenceGrade
@@ -12,6 +15,7 @@ settings = get_settings()
 
 _llm = None
 _web_search = None
+_checkpointer = MemorySaver()
 
 # Imp: In LangGraph, each node returns a dictionary of state updates, which LangGraph merges 
 # into the shared state and passes to the next node.
@@ -57,24 +61,121 @@ def web_search_tool():
 def add_trace(state: AgentState, message: str):
     return [*state.get("trace", []), message]
 
+def _prior_messages(state: AgentState):
+    messages = state.get("messages", [])
+    return messages[:-1] if len(messages) > 1 else []
+
+def _format_history(messages, max_messages: int = 12) -> str:
+    if not messages:
+        return "No prior conversation."
+    lines = []
+    for msg in messages[-max_messages:]:
+        role = "User" if isinstance(msg, HumanMessage) else "Assistant"
+        lines.append(f"{role}: {msg.content}")
+    return "\n".join(lines)
+
+def _troubleshooting_context(state: AgentState) -> str:
+    parts = []
+    if state.get("active_issue"):
+        parts.append(f"Active IT issue: {state['active_issue']}")
+    if state.get("suggested_steps"):
+        parts.append("Steps previously suggested: " + "; ".join(state["suggested_steps"]))
+    if state.get("attempted_steps"):
+        parts.append("Steps user already tried: " + "; ".join(state["attempted_steps"]))
+    return "\n".join(parts)
+
+def _extract_steps(text: str) -> list[str]:
+    steps = []
+    for line in text.splitlines():
+        match = re.match(r"^\s*(?:\d+[.)]|[-*•])\s+(.+?)\s*$", line)
+        if match:
+            step = re.sub(r"\*\*(.+?)\*\*", r"\1", match.group(1)).strip()
+            if step and step not in steps:
+                steps.append(step)
+    return steps
+
+def _merge_unique(existing: list[str], additions: list[str]) -> list[str]:
+    merged = list(existing)
+    for item in additions:
+        if item and item not in merged:
+            merged.append(item)
+    return merged
+
+def _contextualize_query(state: AgentState) -> str:
+    prior = _prior_messages(state)
+    if not prior:
+        return state["question"]
+    history_text = _format_history(prior)
+    ts_context = _troubleshooting_context(state)
+    try:
+        rewritten = llm().invoke(f"""
+Rewrite the latest user message into a clear, standalone search query for an enterprise IT knowledge base.
+Use the conversation history and active IT issue to resolve references like "it", "that issue", "those steps", or "still not connecting".
+If the message is already standalone, return it concisely without changing its intent.
+Do not answer the question. Return only the standalone query text.
+
+Conversation history:
+{history_text}
+{ts_context}
+
+Latest user message: {state['question']}
+""").content.strip()
+        return rewritten or state["question"]
+    except Exception as exc:
+        logger.warning(f"Query contextualization skipped due to: {exc}")
+        return state["question"]
+
 # This function does is: 
 # it uses LLM to decide whether the question should be answered from the knowledge base or directly
 def route_question(state: AgentState):
+    prior = _prior_messages(state)
+    history_text = _format_history(prior)
+    ts_context = _troubleshooting_context(state)
+    existing_issue = state.get("active_issue", "")
+    existing_suggested = state.get("suggested_steps", [])
+    existing_attempted = state.get("attempted_steps", [])
+    tried_previous = False
+    active_issue = existing_issue
     try:
         router = llm().with_structured_output(RouteDecision, method="json_mode")
         decision = router.invoke(f"""
 You route messages for an enterprise IT support assistant.
-Use kb for questions about company IT policies, VPN, password reset, MFA, laptop setup,
-software access, security, email, devices, troubleshooting, or technology support.
-Use direct only for greetings, thanks, or casual chat that needs no company knowledge.
-Question: {state['question']}
-Return valid JSON like {{"route":"kb"}}.
+Consider the full conversation history before choosing a route.
+
+Use "kb" for:
+- Questions about company IT policies, VPN, password reset, MFA, laptop setup, software access, security, email, devices, troubleshooting, or technology support.
+- Follow-up IT troubleshooting messages asking what to do next or reporting that suggested steps failed (e.g., "I tried all the steps you suggested, but it is still not connecting").
+
+Use "direct" for:
+- Greetings, thanks, casual chat, or personal statements (e.g., sharing name, location, hobbies).
+- Questions about the conversation itself, previously shared personal details, previous messages, what issue was mentioned, what steps were already tried, or what is currently being discussed (e.g., "what is my name", "where am I from", "what do I like", "what are we talking about", "what is the topic we are discussing", "what issue am I facing", "what steps have I already tried").
+
+Conversation history:
+{history_text}
+{ts_context}
+
+Latest message: {state['question']}
+Return valid JSON with keys "route" ("kb" or "direct"), "active_issue" (string), and "tried_previous_steps" (boolean), like {{"route":"direct","active_issue":"","tried_previous_steps":false}}.
 """)
         route = decision.route if decision else "kb"
+        if decision and decision.active_issue.strip():
+            active_issue = decision.active_issue.strip()
+        if decision and decision.tried_previous_steps:
+            tried_previous = True
     except Exception as exc:
         logger.warning(f"Routing fallback to 'kb' due to: {exc}")
         route = "kb"
-    return {"source_used": route, "trace": add_trace(state, f"Router → {route.upper()}")}
+
+    attempted_steps = list(existing_attempted)
+    if tried_previous and existing_suggested:
+        attempted_steps = _merge_unique(attempted_steps, existing_suggested)
+
+    return {
+        "source_used": route,
+        "active_issue": active_issue,
+        "attempted_steps": attempted_steps,
+        "trace": add_trace(state, f"Router → {route.upper()}"),
+    }
 
 # This function does is: 
 # it checks if the source_used is 'kb' and decides the next step
@@ -84,20 +185,35 @@ def route_after_router(state: AgentState) -> Literal["retrieve_kb", "direct_answ
 # This function does is: 
 # it retrieves documents from Pinecone based on the current query
 def retrieve_kb(state: AgentState):
-    docs = get_retriever().invoke(state["current_query"])
-    return {"kb_docs": docs, "trace": add_trace(state, f"Private KB retrieval → {len(docs)} chunks")}
+    query = state["current_query"]
+    trace_updates = []
+    if state.get("retry_count", 0) == 0 and _prior_messages(state):
+        contextualized = _contextualize_query(state)
+        if contextualized and contextualized != query:
+            query = contextualized
+            trace_updates.append(f"Contextualized query → {query}")
+    docs = get_retriever().invoke(query)
+    trace = [*state.get("trace", []), *trace_updates, f"Private KB retrieval → {len(docs)} chunks"]
+    return {"current_query": query, "kb_docs": docs, "trace": trace}
 
 # This function does is: 
 # it grades the retrieved documents for relevance
 def grade_kb(state: AgentState):
+    history_text = _format_history(_prior_messages(state))
+    ts_context = _troubleshooting_context(state)
     try:
         grader = llm().with_structured_output(EvidenceGrade, method="json_mode")
         context = "\n\n".join(f"Source: {d.metadata.get('source','unknown')}\n{d.page_content}" for d in state["kb_docs"])
         grade_obj = grader.invoke(f"""
 You grade evidence for an enterprise IT support assistant.
-Question: {state['question']}
+Conversation history:
+{history_text}
+{ts_context}
+
+Latest question: {state['question']}
+Search query used: {state['current_query']}
 Private company KB evidence:\n{context}
-Return good only if the evidence is sufficient to answer confidently and specifically.
+Return good if the evidence is sufficient to answer confidently and specifically (including next steps or escalation guidance when prior steps failed).
 Otherwise return weak. JSON: {{"grade":"good"}} or {{"grade":"weak"}}.
 """)
         grade = grade_obj.grade if grade_obj else "weak"
@@ -135,10 +251,17 @@ def search_web(state: AgentState):
 # This function does is: 
 # it grades the web results for relevance
 def grade_web(state: AgentState):
+    history_text = _format_history(_prior_messages(state))
+    ts_context = _troubleshooting_context(state)
     try:
         grader = llm().with_structured_output(EvidenceGrade, method="json_mode")
         grade_obj = grader.invoke(f"""
-Question: {state['question']}
+Conversation history:
+{history_text}
+{ts_context}
+
+Latest question: {state['question']}
+Search query used: {state['current_query']}
 Web evidence:\n{state['web_results']}
 Return good if the evidence is sufficient and directly relevant; otherwise weak.
 Return valid JSON like {{"grade":"good"}}.
@@ -161,10 +284,16 @@ def after_web(state: AgentState) -> Literal["generate_from_web", "rewrite_query"
 # This function does is: 
 # it rewrites the query for better private knowledge retrieval and vendor web search
 def rewrite_query(state: AgentState):
+    history_text = _format_history(_prior_messages(state))
+    ts_context = _troubleshooting_context(state)
     rewritten = llm().invoke(f"""
-Rewrite this IT support question for better private knowledge retrieval and vendor web search.
-Preserve intent, add useful technical keywords, do not answer, return only the query.
-Question: {state['question']}
+Rewrite this IT support question into a standalone query for better private knowledge retrieval and vendor web search.
+Use the conversation history to resolve references, preserve intent, add useful technical keywords, do not answer, return only the query.
+Conversation history:
+{history_text}
+{ts_context}
+
+Latest question: {state['question']}
 """).content.strip()
     return {
         "current_query": rewritten,
@@ -175,12 +304,23 @@ Question: {state['question']}
 # This function does is: 
 # it generates the answer from the private knowledge base
 def generate_from_kb(state: AgentState):
+    history_text = _format_history(_prior_messages(state))
+    ts_context = _troubleshooting_context(state)
     context = "\n\n".join(f"[Source: {d.metadata.get('source','unknown')}]\n{d.page_content}" for d in state["kb_docs"])
     answer = llm().invoke(f"""
-You are an enterprise IT support copilot. Answer ONLY from the private company KB below.
+You are an enterprise IT support copilot. Answer ONLY from the private company KB below and facts already established in the conversation history.
 Be concise, actionable, and safe. If steps are present, present them clearly.
+Do NOT repeat troubleshooting steps the user has already tried or confirmed attempting; acknowledge them briefly and provide only remaining/next steps or escalation guidance from the private KB.
 Do not invent policy details. Mention that the answer is based on the company's private knowledge base.
-Question: {state['question']}\n\nPrivate KB:\n{context}
+
+Conversation history:
+{history_text}
+{ts_context}
+
+Latest question: {state['question']}
+
+Private KB:
+{context}
 """).content
     citations = []
     seen = set()
@@ -189,29 +329,79 @@ Question: {state['question']}\n\nPrivate KB:\n{context}
         if src not in seen:
             seen.add(src)
             citations.append({"title": src.split("/")[-1], "url": "", "type": "private_kb"})
-    return {"answer": answer, "source_used": "private_kb", "citations": citations, "trace": add_trace(state, "Answer generation → PRIVATE KB")}
+    suggested_steps = _merge_unique(state.get("suggested_steps", []), _extract_steps(answer))
+    return {
+        "messages": [AIMessage(content=answer)],
+        "answer": answer,
+        "source_used": "private_kb",
+        "citations": citations,
+        "suggested_steps": suggested_steps,
+        "trace": add_trace(state, "Answer generation → PRIVATE KB"),
+    }
 
 # This function does is: 
 # it generates the answer from the web search
 def generate_from_web(state: AgentState):
+    history_text = _format_history(_prior_messages(state))
+    ts_context = _troubleshooting_context(state)
     answer = llm().invoke(f"""
 You are an enterprise IT support copilot. The private company KB was insufficient.
-Answer ONLY from the web evidence below. Clearly say this is external web information and may need IT validation before changing company-managed systems.
-Question: {state['question']}\n\nWeb evidence:\n{state['web_results']}
+Answer ONLY from the web evidence below and facts already established in the conversation history.
+Do NOT repeat troubleshooting steps the user has already tried; acknowledge them briefly and provide only next steps.
+Clearly say this is external web information and may need IT validation before changing company-managed systems.
+
+Conversation history:
+{history_text}
+{ts_context}
+
+Latest question: {state['question']}
+
+Web evidence:
+{state['web_results']}
 """).content
-    return {"answer": answer, "source_used": "web_search", "trace": add_trace(state, "Answer generation → WEB SEARCH")}
+    suggested_steps = _merge_unique(state.get("suggested_steps", []), _extract_steps(answer))
+    return {
+        "messages": [AIMessage(content=answer)],
+        "answer": answer,
+        "source_used": "web_search",
+        "suggested_steps": suggested_steps,
+        "trace": add_trace(state, "Answer generation → WEB SEARCH"),
+    }
 
 # This function does is: 
 # it generates the answer directly without any retrieval
 def direct_answer(state: AgentState):
-    answer = llm().invoke(f"Respond briefly and naturally to: {state['question']}").content
-    return {"answer": answer, "source_used": "direct", "trace": add_trace(state, "Direct response → no retrieval")}
+    ts_context = _troubleshooting_context(state)
+    system_prompt = (
+        "You are a helpful enterprise IT support copilot. "
+        "Use the conversation history to remember and accurately use details shared by the user "
+        "(such as their name, location, preferences, current IT issue, and troubleshooting steps suggested or tried). "
+        "Respond briefly, naturally, and accurately based ONLY on the conversation history. "
+        "Never invent facts or troubleshooting steps that were not mentioned in the conversation."
+    )
+    if ts_context:
+        system_prompt += f"\n\nCurrent troubleshooting context:\n{ts_context}"
+    messages = [SystemMessage(content=system_prompt), *state.get("messages", [])[-20:]]
+    logger.info(
+        "direct_answer LLM input | message_count=%d roles=%s",
+        len(messages),
+        [type(m).__name__ for m in messages],
+    )
+    answer = llm().invoke(messages).content
+    return {
+        "messages": [AIMessage(content=answer)],
+        "answer": answer,
+        "source_used": "direct",
+        "trace": add_trace(state, "Direct response → no retrieval"),
+    }
 
 # This function does is: 
 # it returns the answer when the web search is not sufficient
 def insufficient(state: AgentState):
+    answer = "I couldn't find enough reliable evidence in the company knowledge base or external search to answer confidently. Please contact the IT help desk or provide more details."
     return {
-        "answer": "I couldn't find enough reliable evidence in the company knowledge base or external search to answer confidently. Please contact the IT help desk or provide more details.",
+        "messages": [AIMessage(content=answer)],
+        "answer": answer,
         "source_used": "insufficient_evidence",
         "trace": add_trace(state, "Stopped → insufficient reliable evidence"),
     }
@@ -253,7 +443,7 @@ def build_graph():
     graph.add_edge("generate_from_web", END)
     graph.add_edge("direct_answer", END)
     graph.add_edge("insufficient", END)
-    return graph.compile()
+    return graph.compile(checkpointer=_checkpointer)
 
 # calling the build_graph() method to create the graph
 agent_graph = build_graph()
@@ -262,8 +452,10 @@ agent_graph = build_graph()
 # this function is used to ask the question to the agent meaning it is the main function that will be called by the user
 # it is a wrapper around the graph.invoke() method
 # it initializes the state of the agent and calls the graph
-def ask(question: str):
-    initial: AgentState = {
+def ask(question: str, thread_id: str | None = None):
+    resolved_thread_id = thread_id or "default"
+    initial = {
+        "messages": [HumanMessage(content=question)],
         "question": question,
         "current_query": question,
         "kb_docs": [],
@@ -276,4 +468,12 @@ def ask(question: str):
         "trace": [],
         "citations": [],
     }
-    return agent_graph.invoke(initial)
+    config = {"configurable": {"thread_id": resolved_thread_id}}
+    existing = agent_graph.get_state(config)
+    prior_count = len(existing.values.get("messages", [])) if existing and existing.values else 0
+    logger.info(
+        "LangGraph invoke | thread_id=%s restored_messages=%d",
+        resolved_thread_id,
+        prior_count,
+    )
+    return agent_graph.invoke(initial, config=config)
