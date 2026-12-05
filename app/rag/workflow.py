@@ -421,7 +421,8 @@ def _replace_last_ai_message(state: AgentState, content: str) -> AIMessage:
             return AIMessage(id=msg.id, content=content) if msg.id else AIMessage(content=content)
     return AIMessage(content=content)
 
-
+# This function does is: 
+# it evaluates whether the conversation requires creating an IT support ticket 
 def evaluate_escalation(state: AgentState):
     history_text = _format_history(state.get("messages", [])[:-1])
     ts_context = _troubleshooting_context(state)
@@ -483,10 +484,18 @@ Draft assistant response (from {state.get('source_used', '')}): {state.get('answ
         }
 
 
+# This function does is: 
+# it checks if there is a pending ticket call and decides the next step
 def after_escalation(state: AgentState) -> Literal["create_ticket_tool", "end"]:
     return "create_ticket_tool" if state.get("pending_ticket_call") else "end"
 
-
+# This function does is: 
+# it invokes the create_ticket tool and handles the response, updating the state accordingly 
+# this is most imp because it is the final step in the workflow where the ticket is actually created and the user is informed
+# how it works is that it checks if there is a pending ticket call,
+# if not it returns None, if yes it invokes the create_ticket tool and gets the response
+# , then it checks if the response is successful and if yes it updates the state with the
+# ticket details and returns the confirmation message, if not it returns a failure message
 def create_ticket_tool(state: AgentState):
     tool_call = state.get("pending_ticket_call")
     if not tool_call:
@@ -569,19 +578,29 @@ def build_graph():
     graph.add_conditional_edges("route_question", route_after_router, {
         "retrieve_kb": "retrieve_kb", "direct_answer": "direct_answer"
     })
+    
     graph.add_edge("retrieve_kb", "grade_kb")
     graph.add_conditional_edges("grade_kb", after_kb, {
         "generate_from_kb": "generate_from_kb", "search_web": "search_web"
     })
+    
     graph.add_edge("search_web", "grade_web")
     graph.add_conditional_edges("grade_web", after_web, {
         "generate_from_web": "generate_from_web", "rewrite_query": "rewrite_query", "insufficient": "insufficient"
     })
+    
     graph.add_edge("rewrite_query", "retrieve_kb")
-    graph.add_edge("generate_from_kb", "evaluate_escalation")
+    
+    # Here we add an edge from the "generate_from_kb" node to the "evaluate_escalation" node,
+    # because after generating an answer from the knowledge base, we want to check
+    # if the conversation requires creating an IT support ticket. Similarly,
+    # we add edges from "generate_from_web", "direct_answer", and "insufficient"
+    # to "evaluate_escalation" to ensure that after any of these nodes, we evaluate if escalation is needed.
+    graph.add_edge("generate_from_kb", "evaluate_escalation") 
     graph.add_edge("generate_from_web", "evaluate_escalation")
     graph.add_edge("direct_answer", "evaluate_escalation")
     graph.add_edge("insufficient", "evaluate_escalation")
+    
     graph.add_conditional_edges("evaluate_escalation", after_escalation, {
         "create_ticket_tool": "create_ticket_tool", "end": END
     })
