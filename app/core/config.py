@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4o-mini" 
     top_k: int = 4 # Number of similar chunks to retrieve from the pinecone index
     max_retries: int = 1 # Maximum number of retries for failed requests
-    admin_api_key: str = "change-me" # Admin API key for authentication
+    admin_api_key: str = "" # Must be set to access protected admin endpoints
     # Below are Sqllite database and paths for storing the data
     audit_db_path: str = str(BASE_DIR / "data" / "audit.db") # Path to the audit database, audit means keeping track of all the requests and responses (this db will be used for tracking the user queries and the bot responses)
     upload_dir: str = str(BASE_DIR / "uploads") # Path to the upload directory where all the user uploaded pdfs are stored (This is where user uploaded pdfs are temporarily stored, later they are moved to the pinecone index)

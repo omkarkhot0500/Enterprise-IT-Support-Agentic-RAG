@@ -140,7 +140,7 @@ GROQ_MODEL=openai/gpt-oss-20b
 EMBEDDING_MODEL=all-MiniLM-L6-v2
 
 # ─── Security ───────────────────────────────────────────────
-ADMIN_API_KEY=change-me-in-production
+ADMIN_API_KEY=replace_with_a_random_secret
 
 # ─── Application Settings ───────────────────────────────────
 APP_ENV=production
@@ -160,12 +160,18 @@ Replace every `your_..._here` placeholder with your actual API key.
 | `PINECONE_NAMESPACE` | Optional | `company-it-kb` | Namespace inside the Pinecone index |
 | `GROQ_MODEL` | Optional | `openai/gpt-oss-20b` | Groq model identifier |
 | `EMBEDDING_MODEL` | Optional | `all-MiniLM-L6-v2` | HuggingFace embedding model name |
-| `ADMIN_API_KEY` | Optional | `change-me` | Secret key protecting the `/api/ingest` endpoint |
+| `ADMIN_API_KEY` | Yes | — | Secret for `X-Admin-Key` access to `/api/ingest` and all `/api/tickets` endpoints |
 | `APP_ENV` | Optional | `development` | Set to `production` in deployed environments |
 | `PORT` | Optional | `8080` | Port the Uvicorn server listens on inside the container |
 
 > [!WARNING]
-> For production deployments, always change `ADMIN_API_KEY` to a strong, randomly generated secret. The default value (`change-me`) is not secure.
+> `ADMIN_API_KEY` has no insecure default. Protected endpoints return an error until you configure a unique random value. Generate one with:
+>
+> ```bash
+> python -c "import secrets; print(secrets.token_urlsafe(32))"
+> ```
+>
+> Store the generated value in `.env`. Send it in the `X-Admin-Key` header when calling `/api/ingest` or any `/api/tickets` endpoint. The LangGraph agent creates escalation tickets through the internal ticket service and does not need the key in the browser.
 
 ---
 

@@ -361,7 +361,7 @@ OPENAI_MODEL=gpt-4o-mini
 EMBEDDING_MODEL=text-embedding-3-small
 
 # Security
-ADMIN_API_KEY=change-me-in-production
+ADMIN_API_KEY=replace_with_a_random_secret
 
 # Application Settings
 APP_ENV=development
@@ -380,15 +380,25 @@ APP_ENV=development
 | `GROQ_MODEL` | Groq model identifier | `openai/gpt-oss-20b` | Optional |
 | `OPENAI_MODEL` | OpenAI model identifier | `gpt-4o-mini` | Optional |
 | `EMBEDDING_MODEL` | Embedding model | `text-embedding-3-small` | Optional |
-| `ADMIN_API_KEY` | Secret key for admin endpoints (document ingestion) | `your-secure-key` | Optional |
+| `ADMIN_API_KEY` | Required secret for document ingestion and ticket-management endpoints | `generated-random-secret` | Yes |
 | `APP_ENV` | Application environment | `development` or `production` | Optional |
 
 **Important Security Notes:**
 
 - Never commit `.env` to version control. Add it to `.gitignore`.
-- Change `ADMIN_API_KEY` to a secure random value in production.
+- Set `ADMIN_API_KEY` to a unique, randomly generated secret before using protected endpoints. The application does not provide an insecure default.
 - Use environment variables instead of hardcoding secrets.
 - Restrict API key access to only the services that need them.
+
+### Protected admin endpoints
+
+The `/api/ingest` endpoint and all `/api/tickets` REST endpoints require the configured key in the `X-Admin-Key` request header. Requests are rejected when the key is missing, incorrect, or not configured. The LangGraph escalation tool calls the ticket service internally, so agent-driven ticket creation does not need to expose the admin REST API key to the chat client.
+
+Generate a key locally and store the output as `ADMIN_API_KEY` in your untracked `.env` file:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
 
 ### Step 4 — Load sample company knowledge
 

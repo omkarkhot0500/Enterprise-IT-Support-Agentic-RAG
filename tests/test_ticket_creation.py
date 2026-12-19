@@ -22,13 +22,17 @@ class TicketServiceAndApiTests(unittest.TestCase):
         self.db_path = str(Path(self._tmp_dir.name) / "test_audit.db")
         self.settings = get_settings()
         self._orig_db_path = self.settings.audit_db_path
+        self._orig_admin_api_key = self.settings.admin_api_key
         self.settings.audit_db_path = self.db_path
+        self.admin_headers = {"X-Admin-Key": "test-admin-secret"}
+        self.settings.admin_api_key = self.admin_headers["X-Admin-Key"]
         audit.init_db()
         ticket_service.init_tickets_db(self.db_path)
         self.client = TestClient(app)
 
     def tearDown(self):
         self.settings.audit_db_path = self._orig_db_path
+        self.settings.admin_api_key = self._orig_admin_api_key
         self._tmp_dir.cleanup()
 
     def test_tickets_table_coexists_with_unchanged_audit_table(self):
@@ -71,6 +75,51 @@ class TicketServiceAndApiTests(unittest.TestCase):
         self.assertEqual(fetched["ticket_id"], created["ticket_id"])
         self.assertEqual(fetched["category"], "Hardware")
 
+    def test_ticket_management_endpoints_reject_missing_and_invalid_keys(self):
+        ticket_service.create_ticket(
+            issue="VPN authentication timeout",
+            category="Network",
+            priority="High",
+            description="Employee restarted the VPN client without success.",
+            db_path=self.db_path,
+        )
+        payload = {
+            "issue": "Unable to access corporate email",
+            "category": "Network",
+            "priority": "High",
+            "description": "Signed out and checked the web client, but access still fails.",
+        }
+        requests = [
+            lambda headers: self.client.post("/api/tickets", json=payload, headers=headers),
+            lambda headers: self.client.get("/api/tickets", headers=headers),
+            lambda headers: self.client.get("/api/tickets/IT-1001", headers=headers),
+            lambda headers: self.client.patch(
+                "/api/tickets/IT-1001",
+                json={"status": "Resolved"},
+                headers=headers,
+            ),
+        ]
+
+        for request in requests:
+            for headers in ({}, {"X-Admin-Key": "incorrect-key"}):
+                with self.subTest(headers=headers):
+                    response = request(headers)
+                    self.assertEqual(response.status_code, 401)
+
+        # Unauthorized creation and updates must not change persisted ticket data.
+        tickets = ticket_service.list_tickets(db_path=self.db_path)
+        self.assertEqual(len(tickets), 1)
+        self.assertEqual(tickets[0]["status"], "Open")
+
+    def test_ticket_management_endpoints_fail_closed_without_configured_key(self):
+        self.settings.admin_api_key = ""
+        response = self.client.get(
+            "/api/tickets",
+            headers=self.admin_headers,
+        )
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["detail"], "Admin API key is not configured")
+
     def test_api_ticket_endpoints_create_list_get_and_404(self):
         create_res = self.client.post(
             "/api/tickets",
@@ -80,6 +129,7 @@ class TicketServiceAndApiTests(unittest.TestCase):
                 "priority": "high",
                 "description": "Signed out, checked web client, still failing.",
             },
+            headers=self.admin_headers,
         )
         self.assertEqual(create_res.status_code, 201)
         created = create_res.json()
@@ -88,17 +138,17 @@ class TicketServiceAndApiTests(unittest.TestCase):
         self.assertEqual(created["priority"], "High")
         self.assertEqual(created["status"], "Open")
 
-        list_res = self.client.get("/api/tickets")
+        list_res = self.client.get("/api/tickets", headers=self.admin_headers)
         self.assertEqual(list_res.status_code, 200)
         list_data = list_res.json()
         self.assertEqual(list_data["count"], 1)
         self.assertEqual(list_data["tickets"][0]["ticket_id"], "IT-1001")
 
-        get_res = self.client.get("/api/tickets/IT-1001")
+        get_res = self.client.get("/api/tickets/IT-1001", headers=self.admin_headers)
         self.assertEqual(get_res.status_code, 200)
         self.assertEqual(get_res.json()["issue"], "Unable to access corporate email")
 
-        missing_res = self.client.get("/api/tickets/IT-9999")
+        missing_res = self.client.get("/api/tickets/IT-9999", headers=self.admin_headers)
         self.assertEqual(missing_res.status_code, 404)
 
         bad_res = self.client.post(
@@ -109,6 +159,7 @@ class TicketServiceAndApiTests(unittest.TestCase):
                 "priority": "High",
                 "description": "Detailed description",
             },
+            headers=self.admin_headers,
         )
         self.assertEqual(bad_res.status_code, 422)
 
@@ -125,17 +176,22 @@ class TicketServiceAndApiTests(unittest.TestCase):
         patch_res = self.client.patch(
             f"/api/tickets/{created['ticket_id']}",
             json={"status": "in progress"},
+            headers=self.admin_headers,
         )
         self.assertEqual(patch_res.status_code, 200)
         self.assertEqual(patch_res.json()["status"], "In Progress")
 
-        get_res = self.client.get(f"/api/tickets/{created['ticket_id']}")
+        get_res = self.client.get(
+            f"/api/tickets/{created['ticket_id']}",
+            headers=self.admin_headers,
+        )
         self.assertEqual(get_res.status_code, 200)
         self.assertEqual(get_res.json()["status"], "In Progress")
 
         resolved_res = self.client.patch(
             f"/api/tickets/{created['ticket_id'].lower()}",
             json={"status": "Resolved"},
+            headers=self.admin_headers,
         )
         self.assertEqual(resolved_res.status_code, 200)
         self.assertEqual(resolved_res.json()["status"], "Resolved")
@@ -143,12 +199,14 @@ class TicketServiceAndApiTests(unittest.TestCase):
         missing_res = self.client.patch(
             "/api/tickets/IT-9999",
             json={"status": "Resolved"},
+            headers=self.admin_headers,
         )
         self.assertEqual(missing_res.status_code, 404)
 
         invalid_res = self.client.patch(
             f"/api/tickets/{created['ticket_id']}",
             json={"status": "Closed"},
+            headers=self.admin_headers,
         )
         self.assertEqual(invalid_res.status_code, 422)
 
