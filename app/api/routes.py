@@ -1,7 +1,8 @@
 import logging
+import secrets
 import uuid
 from pathlib import Path
-from fastapi import APIRouter, UploadFile, File, HTTPException, Header, Request, Response, status
+from fastapi import APIRouter, UploadFile, File, HTTPException, Header, Depends, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
 from app.core.config import get_settings
 from app.rag.workflow import ask
@@ -13,6 +14,16 @@ from app.services import ticket_service
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
 settings = get_settings()
+
+
+def require_admin_api_key(x_admin_key: str = Header(default="")) -> None:
+    """Fail closed unless a configured admin API key matches the request header."""
+    expected_key = settings.admin_api_key
+    if not expected_key:
+        raise HTTPException(status_code=503, detail="Admin API key is not configured")
+    if not secrets.compare_digest(x_admin_key.encode("utf-8"), expected_key.encode("utf-8")):
+        raise HTTPException(status_code=401, detail="Invalid admin key")
+
 
 # This is a request model for the chat endpoint meaning it is used to validate the question asked by the user
 class ChatRequest(BaseModel):
@@ -100,10 +111,10 @@ def chat(payload: ChatRequest, request: Request, response: Response):
 
 # Below end point is for admin only to ingest documents to the rag system
 @router.post("/ingest")
-async def ingest(file: UploadFile = File(...), x_admin_key: str = Header(default="")):
-    # validating the admin key
-    if x_admin_key != settings.admin_api_key:
-        raise HTTPException(status_code=401, detail="Invalid admin key")
+async def ingest(
+    file: UploadFile = File(...),
+    _: None = Depends(require_admin_api_key),
+):
     # checking the file extension
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in SUPPORTED:
@@ -119,7 +130,10 @@ async def ingest(file: UploadFile = File(...), x_admin_key: str = Header(default
 
 
 @router.post("/tickets", status_code=status.HTTP_201_CREATED)
-def create_ticket_endpoint(payload: TicketCreateRequest):
+def create_ticket_endpoint(
+    payload: TicketCreateRequest,
+    _: None = Depends(require_admin_api_key),
+):
     try:
         return ticket_service.create_ticket(
             issue=payload.issue,
@@ -140,6 +154,7 @@ def list_tickets_endpoint(
     status_filter: str | None = None,
     category: str | None = None,
     priority: str | None = None,
+    _: None = Depends(require_admin_api_key),
 ):
     try:
         tickets = ticket_service.list_tickets(
@@ -155,7 +170,10 @@ def list_tickets_endpoint(
 
 
 @router.get("/tickets/{ticket_id}")
-def get_ticket_endpoint(ticket_id: str):
+def get_ticket_endpoint(
+    ticket_id: str,
+    _: None = Depends(require_admin_api_key),
+):
     ticket = ticket_service.get_ticket_by_id(ticket_id)
     if not ticket:
         raise HTTPException(status_code=404, detail=f"Ticket '{ticket_id}' not found")
@@ -163,7 +181,11 @@ def get_ticket_endpoint(ticket_id: str):
 
 
 @router.patch("/tickets/{ticket_id}")
-def update_ticket_status_endpoint(ticket_id: str, payload: TicketStatusUpdateRequest):
+def update_ticket_status_endpoint(
+    ticket_id: str,
+    payload: TicketStatusUpdateRequest,
+    _: None = Depends(require_admin_api_key),
+):
     try:
         ticket = ticket_service.update_ticket_status(ticket_id, payload.status)
     except ValueError as exc:
